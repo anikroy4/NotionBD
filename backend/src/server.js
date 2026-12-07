@@ -5,16 +5,14 @@ import { createApp } from './app.js';
 
 async function start() {
   await connectDB();
-  if (!env.isProd) {
-    await ensureDemoAccount().catch((err) =>
-      console.warn('[Seed] Skipped demo seed:', err.message)
-    );
-  }
+  await ensureDemoAccount().catch((err) =>
+    console.warn('[Seed] Skipped demo seed:', err.message)
+  );
 
   const app = createApp();
 
   const server = app.listen(env.port, () => {
-    console.log(`[API] NotionBD backend listening on http://localhost:${env.port}`);
+    console.log(`[API] NotionBD server listening on http://localhost:${env.port}`);
   });
 
   const shutdown = async (signal) => {

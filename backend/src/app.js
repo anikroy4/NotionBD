@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -12,20 +15,35 @@ import pageRoutes from './routes/pageRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND_DIST_DIR = path.resolve(__dirname, '../..', 'frontend', 'dist');
+
 export function createApp() {
   const app = express();
 
+  // Required on Render / reverse proxies for accurate IP rate-limiting and secure cookies
+  app.set('trust proxy', 1);
+
   app.use(
     helmet({
+      contentSecurityPolicy: false,
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     })
   );
 
-  const allowedOrigins = env.clientUrl.split(',').map((o) => o.trim());
+  const allowedOrigins = [
+    ...env.clientUrl.split(',').map((o) => o.trim()).filter(Boolean),
+    ...(process.env.RENDER_EXTERNAL_URL ? [process.env.RENDER_EXTERNAL_URL.trim()] : []),
+  ];
+
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin || allowedOrigins.includes(origin) || (!env.isProd && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin))) {
+        if (
+          !origin ||
+          allowedOrigins.includes(origin) ||
+          (!env.isProd && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin))
+        ) {
           return callback(null, true);
         }
         return callback(new Error('Origin not allowed by CORS'));
@@ -64,6 +82,16 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/pages', pageRoutes);
   app.use('/api/tasks', taskRoutes);
+
+  // Serve built frontend SPA when frontend/dist exists (single-service Render deployment)
+  const indexHtmlPath = path.join(FRONTEND_DIST_DIR, 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(FRONTEND_DIST_DIR));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) return next();
+      res.sendFile(indexHtmlPath);
+    });
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);
