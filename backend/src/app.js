@@ -18,6 +18,8 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIST_DIR = path.resolve(__dirname, '../..', 'frontend', 'dist');
 
+const normalizeOrigin = (url = '') => url.trim().replace(/\/+$/, '');
+
 export function createApp() {
   const app = express();
 
@@ -31,24 +33,40 @@ export function createApp() {
     })
   );
 
-  const allowedOrigins = [
-    ...env.clientUrl.split(',').map((o) => o.trim()).filter(Boolean),
-    ...(process.env.RENDER_EXTERNAL_URL ? [process.env.RENDER_EXTERNAL_URL.trim()] : []),
-  ];
+  const allowedOrigins = new Set(
+    [
+      ...env.clientUrl.split(',').map(normalizeOrigin),
+      normalizeOrigin(process.env.RENDER_EXTERNAL_URL || ''),
+    ].filter(Boolean)
+  );
 
   app.use(
-    cors({
-      origin(origin, callback) {
-        if (
-          !origin ||
-          allowedOrigins.includes(origin) ||
-          (!env.isProd && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin))
-        ) {
-          return callback(null, true);
-        }
-        return callback(new Error('Origin not allowed by CORS'));
-      },
-      credentials: true,
+    cors((req, callback) => {
+      const origin = normalizeOrigin(req.headers.origin || '');
+      const host = (req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+
+      const isSameHost =
+        Boolean(origin && host) &&
+        (origin === `https://${host}` || origin === `http://${host}`);
+      const isLocalhost = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+      const isTrustedDeployHost =
+        /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(onrender\.com|vercel\.app|netlify\.app)$/i.test(
+          origin
+        );
+
+      if (
+        !origin ||
+        isSameHost ||
+        allowedOrigins.has(origin) ||
+        isLocalhost ||
+        isTrustedDeployHost
+      ) {
+        return callback(null, { origin: true, credentials: true });
+      }
+
+      return callback(null, { origin: false });
     })
   );
 
